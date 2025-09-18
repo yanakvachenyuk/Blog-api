@@ -1,0 +1,58 @@
+version: '3.8'
+
+services:
+  blogdb:
+    image: postgres:16-alpine
+    container_name: blog_postgres
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=SecretPassword123
+      - POSTGRES_DB=BlogDb
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data/
+    networks:
+      - blog_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  blogapi:
+    build:
+      context: .
+      dockerfile: Blog.API/Dockerfile
+    container_name: blog_api
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Host=blogdb;Port=5432;Database=BlogDb;Username=postgres;Password=SecretPassword123
+    ports:
+      - "5000:8080"
+      - "5001:443"
+    depends_on:
+      blogdb:
+        condition: service_healthy
+    volumes:
+      - ${APPDATA}/Microsoft/UserSecrets:/root/.microsoft/usersecrets:ro
+      - ${APPDATA}/ASP.NET/Https:/root/.aspnet/https:ro
+    networks:
+      - blog_network
+    command: >
+      sh -c "
+        echo 'Waiting for database to be ready...'
+        while ! nc -z blogdb 5432; do
+          sleep 1
+        done
+        echo 'Database is ready!'
+        dotnet ef database update --project ../Blog.Infrastructure/Blog.Infrastructure.csproj --startup-project .
+        dotnet Blog.API.dll
+      "
+
+volumes:
+  postgres_data:
+
+networks:
+  blog_network:
+    driver: bridge
